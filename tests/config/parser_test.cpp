@@ -1,0 +1,210 @@
+#include "crontavious/config/parser.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace crontavious;
+using namespace crontavious::config;
+
+TEST_CASE("parses a job with a cron schedule and a run action", "[config]") {
+    constexpr std::string_view source = R"(
+        job "nightly-backup" {
+          schedule: cron "0 22 * * *"
+          action: run "/usr/local/bin/backup.sh --full"
+        }
+    )";
+
+    const auto result = parse(source);
+    REQUIRE(result.has_value());
+    REQUIRE(result->size() == 1);
+
+    const auto& job = result->front();
+    CHECK(job.name == "nightly-backup");
+
+    const auto* schedule = std::get_if<jobs::CronSchedule>(&job.schedule);
+    REQUIRE(schedule != nullptr);
+    CHECK(schedule->minutes == jobs::CronField{std::set{0}});
+    CHECK(schedule->hours == jobs::CronField{std::set{22}});
+    CHECK_FALSE(schedule->days_of_month.has_value());
+
+    const auto* action = std::get_if<jobs::RunCommandAction>(&job.action);
+    REQUIRE(action != nullptr);
+    CHECK(action->command == "/usr/local/bin/backup.sh");
+    CHECK(action->args == std::vector<std::string>{"--full"});
+}
+
+TEST_CASE("parses a once schedule and an open-url action", "[config]") {
+    constexpr std::string_view source = R"(
+        job "morning-standup" {
+          schedule: once "2026-08-28 09:00"
+          action: open-url "https://meet.google.com/abc-defg-hij"
+        }
+    )";
+
+    const auto result = parse(source);
+    REQUIRE(result.has_value());
+    REQUIRE(result->size() == 1);
+
+    const auto& job = result->front();
+    CHECK(std::holds_alternative<jobs::OnceSchedule>(job.schedule));
+
+    const auto* action = std::get_if<jobs::OpenUrlAction>(&job.action);
+    REQUIRE(action != nullptr);
+    CHECK(action->url == "https://meet.google.com/abc-defg-hij");
+}
+
+TEST_CASE("parses a notify action", "[config]") {
+    constexpr std::string_view source = R"(
+        job "reminder" {
+          schedule: cron "*/30 9-17 * * 1-5"
+          action: notify "Stand up and stretch"
+        }
+    )";
+
+    const auto result = parse(source);
+    REQUIRE(result.has_value());
+
+    const auto* action = std::get_if<jobs::NotifyAction>(&result->front().action);
+    REQUIRE(action != nullptr);
+    CHECK(action->message == "Stand up and stretch");
+}
+
+TEST_CASE("cron field lists, ranges, and steps expand into the right value sets", "[config]") {
+    constexpr std::string_view source = R"(
+        job "reminder" {
+          schedule: cron "*/30 9-17 * * 1-5"
+          action: notify "stretch"
+        }
+    )";
+
+    const auto result = parse(source);
+    REQUIRE(result.has_value());
+
+    const auto* schedule = std::get_if<jobs::CronSchedule>(&result->front().schedule);
+    REQUIRE(schedule != nullptr);
+    CHECK(schedule->minutes == jobs::CronField{std::set{0, 30}});
+    CHECK(schedule->hours == jobs::CronField{std::set{9, 10, 11, 12, 13, 14, 15, 16, 17}});
+    CHECK(schedule->days_of_week == jobs::CronField{std::set{1, 2, 3, 4, 5}});
+    CHECK_FALSE(schedule->days_of_month.has_value());
+    CHECK_FALSE(schedule->months.has_value());
+}
+
+TEST_CASE("parses every job in a file with several of them", "[config]") {
+    constexpr std::string_view source = R"(
+        job "a" {
+          schedule: cron "0 9 * * 1-5"
+          action: open-url "https://meet.google.com/abc-defg-hij"
+        }
+
+        job "b" {
+          schedule: once "2026-08-28 22:00"
+          action: run "/usr/local/bin/backup.sh"
+        }
+
+        job "c" {
+          schedule: cron "*/30 9-17 * * 1-5"
+          action: notify "Stand up and stretch"
+        }
+    )";
+
+    const auto result = parse(source);
+    REQUIRE(result.has_value());
+    REQUIRE(result->size() == 3);
+    CHECK((*result)[0].name == "a");
+    CHECK((*result)[1].name == "b");
+    CHECK((*result)[2].name == "c");
+}
+
+TEST_CASE("a '#' starts a line comment", "[config]") {
+    constexpr std::string_view source = R"(
+        # this whole file is one reminder job
+        job "reminder" {
+          schedule: cron "0 9 * * *"  # every day at nine
+          action: notify "stretch"
+        }
+    )";
+
+    const auto result = parse(source);
+    REQUIRE(result.has_value());
+    REQUIRE(result->size() == 1);
+}
+
+TEST_CASE("rejects a cron expression without exactly five fields", "[config]") {
+    constexpr std::string_view source = R"(
+        job "bad" {
+          schedule: cron "0 9 *"
+          action: notify "x"
+        }
+    )";
+
+    CHECK_FALSE(parse(source).has_value());
+}
+
+TEST_CASE("rejects a cron field value outside its valid range", "[config]") {
+    constexpr std::string_view source = R"(
+        job "bad" {
+          schedule: cron "0 25 * * *"
+          action: notify "x"
+        }
+    )";
+
+    CHECK_FALSE(parse(source).has_value());
+}
+
+TEST_CASE("rejects a job missing its closing brace", "[config]") {
+    constexpr std::string_view source = R"(
+        job "bad" {
+          schedule: cron "0 9 * * *"
+          action: notify "x"
+    )";
+
+    CHECK_FALSE(parse(source).has_value());
+}
+
+TEST_CASE("rejects a job missing a schedule entry", "[config]") {
+    constexpr std::string_view source = R"(
+        job "bad" {
+          action: notify "x"
+        }
+    )";
+
+    CHECK_FALSE(parse(source).has_value());
+}
+
+TEST_CASE("rejects an unknown action kind", "[config]") {
+    constexpr std::string_view source = R"(
+        job "bad" {
+          schedule: cron "0 9 * * *"
+          action: teleport "x"
+        }
+    )";
+
+    CHECK_FALSE(parse(source).has_value());
+}
+
+TEST_CASE("rejects a malformed once datetime", "[config]") {
+    constexpr std::string_view source = R"(
+        job "bad" {
+          schedule: once "not-a-date"
+          action: notify "x"
+        }
+    )";
+
+    CHECK_FALSE(parse(source).has_value());
+}
+
+TEST_CASE("rejects a run action with an empty command", "[config]") {
+    constexpr std::string_view source = R"(
+        job "bad" {
+          schedule: cron "0 9 * * *"
+          action: run ""
+        }
+    )";
+
+    CHECK_FALSE(parse(source).has_value());
+}
+
+TEST_CASE("reports a couldn't-open error for a missing file", "[config]") {
+    const auto result = load_file("/no/such/path/jobs.ctv");
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().line == 0);
+}
