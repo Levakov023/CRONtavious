@@ -10,6 +10,8 @@
 #include <sstream>
 #include <utility>
 
+// The actual scanner and parser: Lexer turns jobs.ctv text into tokens,
+// Parser turns those tokens into Job objects.
 namespace crontavious::config {
 
 namespace {
@@ -205,18 +207,25 @@ std::expected<jobs::Action, ParseError> parse_run_action(const std::string& text
     return jobs::Action{std::move(action)};
 }
 
+// The kinds of tokens the lexer can produce.
 enum class TokenType { Identifier, String, LBrace, RBrace, Colon, EndOfFile };
 
+// One lexical token: what kind it is, its text, and the line it came from,
+// so a parse error can point back at the right spot in the file.
 struct Token {
     TokenType type;
     std::string text;
     std::size_t line;
 };
 
+// True for a character allowed to start a bare identifier like job, cron,
+// or run.
 bool is_identifier_start(char c) {
     return std::isalpha(static_cast<unsigned char>(c)) || c == '_';
 }
 
+// True for a character allowed anywhere else in an identifier, letters,
+// digits, underscore, or hyphen, so names like open-url work too.
 bool is_identifier_char(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
 }
@@ -262,8 +271,11 @@ public:
     }
 
 private:
+    // The character the cursor is currently on.
     char peek() const { return source_[pos_]; }
+    // True once the cursor has consumed the whole source.
     bool at_end() const { return pos_ >= source_.size(); }
+    // Moves the cursor forward one character.
     void advance() { ++pos_; }
 
     void skip_whitespace_and_comments() {
@@ -450,12 +462,17 @@ private:
             "unknown action kind '" + kind.text + "', expected 'run', 'open-url', or 'notify'", kind.line});
     }
 
+    // The token the cursor is currently on.
     const Token& current() const { return tokens_[pos_]; }
+    // True if the current token is of the given type.
     bool check(TokenType type) const { return current().type == type; }
+    // Moves the cursor forward one token, staying put once we hit EndOfFile.
     void advance() {
         if (pos_ + 1 < tokens_.size()) ++pos_;
     }
 
+    // Consumes the current token if it's the given type, otherwise fails
+    // with an error naming what was expected.
     std::expected<Token, ParseError> expect(TokenType type, std::string_view what) {
         if (!check(type)) {
             return std::unexpected(ParseError{"expected " + std::string(what), current().line});
@@ -465,6 +482,8 @@ private:
         return token;
     }
 
+    // Consumes the current token if it's an identifier with exactly this
+    // text, otherwise fails with an error naming what was expected.
     std::expected<Token, ParseError> expect_identifier(std::string_view value) {
         if (current().type != TokenType::Identifier || current().text != value) {
             return std::unexpected(ParseError{"expected '" + std::string(value) + "'", current().line});

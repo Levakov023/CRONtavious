@@ -4,6 +4,8 @@
 #include <variant>
 #include <vector>
 
+// What a job can actually do when its schedule fires: run a command, open
+// a URL, or fire a notification.
 namespace crontavious::jobs {
 
 // Runs an arbitrary command with arguments, via fork/exec on macOS or

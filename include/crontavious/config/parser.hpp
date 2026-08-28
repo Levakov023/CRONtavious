@@ -9,6 +9,7 @@
 
 #include "crontavious/jobs/job.hpp"
 
+// Public surface for turning jobs.ctv text into Job objects.
 namespace crontavious::config {
 
 // Describes what went wrong while parsing a jobs file and the line it

@@ -5,6 +5,8 @@
 #include <set>
 #include <variant>
 
+// When a job's schedule fires: on a recurring cron pattern, or once at a
+// fixed point in time.
 namespace crontavious::jobs {
 
 using Clock = std::chrono::system_clock;

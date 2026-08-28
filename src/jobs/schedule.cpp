@@ -1,5 +1,7 @@
 #include "crontavious/jobs/schedule.hpp"
 
+// Cron field matching and the brute force search for a schedule's next
+// fire time.
 namespace crontavious::jobs {
 
 namespace {
