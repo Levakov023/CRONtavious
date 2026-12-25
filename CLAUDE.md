@@ -33,18 +33,36 @@ reader to guess (`sched` for `schedule` is not saving anyone time).
 - Each module under `src/` builds as its own static library target with its
   own `CMakeLists.txt`, so dependencies between modules stay explicit and
   visible in the build files, not just implied by includes.
-- Platform specific code lives only under `src/platform/posix_mac` and
-  `src/platform/windows`. Nothing outside `platform/` includes an OS header
-  directly, everything else talks to `platform/iface`.
-- Don't add a module, interface, or abstraction ahead of an actual second
-  use case. Three similar lines beats a premature base class.
+- Windows is the only target. Win32 code lives only under `src/platform`,
+  nothing outside it includes an OS header directly.
+
+## Design
+
+- YAGNI. Build what the current step needs. No module, interface, option, or
+  abstraction ahead of an actual second use case. Three similar lines beats a
+  premature base class.
+- No hacks or shortcuts. Fix the cause, not the symptom. If a proper fix is
+  out of scope, say so instead of leaving a workaround behind.
+- One responsibility per function and type. Pass dependencies such as the
+  clock or time zone in, so logic can be tested without the real thing.
+- Delete dead code, don't comment it out.
+
+## Performance
+
+- Pick the right algorithm and data structure first, then keep the code
+  simple.
+- Measure before optimizing further, in a Release build, and put the numbers
+  in the commit message.
+- Never block or do per job work in the timing loop. Wait on events and
+  timers, don't poll.
+- Avoid needless copies and allocations: `std::string_view` and `std::span`
+  for read only parameters, move when transferring ownership.
 
 ## Comments
 
-Every function and method gets a short comment above it explaining what it
-does. Keep it to what the function is for, not a restatement of the code
-line by line. If a function needs a paragraph to explain, it's probably
-doing too much.
+Keep them to a minimum. Clear names and small functions come first. Comment
+only what the code can't say: a non obvious reason, a constraint, or an edge
+case in a public contract. Never restate the code.
 
 No em dashes anywhere, in code comments or in any docs in this repo. Use a
 comma, a period, or rewrite the sentence.
@@ -52,7 +70,7 @@ comma, a period, or rewrite the sentence.
 ## Error handling
 
 - `std::expected` for anything in the scheduler's hot path or platform
-  layer, fork/exec failures, timer errors, parse results.
+  layer, process launch failures, timer errors, parse results.
 - Exceptions are fine at the edges: config file loading, CLI argument
   handling, startup.
 - Don't swallow errors silently. If a job fails to launch, that gets logged
@@ -88,5 +106,5 @@ reading the types, not by reading the whole call chain.
 
 Catch2, one test file per module under `tests/`, mirroring the `src/`
 layout. Pure logic (parsing, schedule math, job data types) should be
-tested without touching any platform code. Platform implementations get
-tested separately, and it's fine if those tests only run on their own OS.
+tested without touching any platform code. Every bug fix comes with a test
+that fails without it. CI must be green on Windows before merging.
