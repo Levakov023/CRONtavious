@@ -1,37 +1,32 @@
 # CRONtavious
 
-A small, cross platform job scheduler, built in C++23. Think cron, but it also
+A small job scheduler for Windows, built in C++23. Think cron, but it also
 knows how to open a URL or fire a desktop notification, not just run shell
-commands. Target platforms are macOS and Windows, and it's meant to run as a
-proper background service on both, not just a script you leave in a terminal.
+commands. It's meant to run quietly in the background, not as a script you
+leave in a terminal.
 
 This is also a project I'm using to get hands on with systems programming
 topics I want to be sharp on for interviews: process creation, scheduling,
-thread pools, synchronization, and the annoying but real differences between
-how macOS and Windows handle background processes. So don't be surprised if
+thread pools, synchronization, and how Windows handles background processes. So don't be surprised if
 some things are built by hand instead of pulled in from a library, that's the
 point.
 
 ## Status
 
-Early. Right now this repo is just a CMake stub. The layout below is the
-plan, not a description of what exists yet. I'll update this as pieces land.
+Early. `jobs` and `config` work and are tested, `platform`, `scheduler`, and
+`cli` are still a plan. It can't run a job yet.
 
 ## How it's organized
 
-The core idea is to keep anything platform specific behind an interface, so
-the scheduler, the parser, and the job logic don't need to know or care
-whether they're running on macOS or Windows.
+The core idea is to keep Win32 calls in one place, so the scheduler, the
+parser, and the job logic can be tested without them.
 
 ```
 crontavious/
   CMakeLists.txt
   include/crontavious/     public headers
   src/
-    platform/
-      iface/                interfaces: IProcessLauncher, IWaiter, ITimerSource, IServiceHost
-      posix_mac/             macOS implementations (launchd, kqueue, fork/exec)
-      windows/                Windows implementations (SCM, waitable timers, CreateProcess)
+    platform/                Win32 code: launching processes, timers, notifications
     config/                  parser for the job file format, turns text into Job structs
     scheduler/               thread pool, the timer heap, the wake up loop
     jobs/                    Job, Action (run a command, open a url, notify), Schedule (cron or one-shot)
@@ -39,10 +34,8 @@ crontavious/
   tests/                     mirrors src/, using Catch2
 ```
 
-`platform/iface` is the layer everything else builds on, so that's where
-work starts. Once that's stable, `config` and `jobs` can be built and tested
-without touching any OS specific code at all, and `scheduler` sits on top of
-both.
+`config` and `jobs` don't touch any OS specific code. `scheduler` sits on top
+of them and `platform`.
 
 ## Job file format
 
@@ -57,7 +50,7 @@ job "morning-standup" {
 
 job "nightly-backup" {
   schedule: once "2026-08-28 22:00"
-  action: run "/usr/local/bin/backup.sh"
+  action: run "C:\Tools\backup.exe"
 }
 
 job "reminder" {
@@ -77,20 +70,21 @@ file watching yet. That might come later once the core scheduler is solid.
 ## Command line
 
 ```
-crontavious install          register with launchd (macOS) or the SCM (Windows)
+crontavious install          start automatically at logon
 crontavious uninstall
-crontavious run --foreground run in the terminal, no service registration, useful while developing
+crontavious run --foreground run in the terminal, useful while developing
 crontavious status
 crontavious reload           tell a running daemon to re-read jobs.ctv
 ```
 
 ## Building
 
-Requires a C++23 compiler and CMake.
+Requires Visual Studio 2022 or newer and CMake 3.25 or newer.
 
 ```bash
 cmake -B build
-cmake --build build
+cmake --build build --config Release
+ctest --test-dir build -C Release
 ```
 
 Tests use Catch2, pulled in through CMake's FetchContent so there's nothing

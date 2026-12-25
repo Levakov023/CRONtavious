@@ -1,0 +1,20 @@
+name: CI
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -B build -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+      - run: cmake --build build --config ${{ matrix.config }} --parallel
+      - run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure --no-tests=error

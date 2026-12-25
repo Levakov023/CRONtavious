@@ -4,21 +4,16 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
-#include <ctime>
 #include <fstream>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <utility>
 
-// The actual scanner and parser: Lexer turns jobs.ctv text into tokens,
-// Parser turns those tokens into Job objects.
 namespace crontavious::config {
 
 namespace {
 
-// Splits a string on a delimiter. Always returns at least one piece, an
-// empty input gives back one empty string.
 std::vector<std::string> split(const std::string& text, char delimiter) {
     std::vector<std::string> parts;
     std::string current;
@@ -34,8 +29,6 @@ std::vector<std::string> split(const std::string& text, char delimiter) {
     return parts;
 }
 
-// Parses a whole string as a base 10 integer, rejecting anything with
-// trailing junk instead of silently truncating it.
 std::expected<int, ParseError> parse_int(std::string_view text, std::size_t line) {
     int value = 0;
     const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -103,9 +96,6 @@ std::expected<std::vector<int>, ParseError> parse_cron_field_item(const std::str
     return values;
 }
 
-// Parses one full cron field, minute, hour, and so on, into a CronField.
-// A bare "*" stays a wildcard, anything else expands to the concrete set
-// of matching values.
 std::expected<jobs::CronField, ParseError> parse_cron_field(const std::string& field, int min_value,
                                                               int max_value, std::size_t line) {
     if (field == "*") {
@@ -127,8 +117,6 @@ std::expected<jobs::CronField, ParseError> parse_cron_field(const std::string& f
     return jobs::CronField{std::move(values)};
 }
 
-// Parses a full five field cron expression, "minute hour day-of-month
-// month day-of-week", into a CronSchedule.
 std::expected<jobs::Schedule, ParseError> parse_cron_schedule(const std::string& text, std::size_t line) {
     std::vector<std::string> fields;
     std::istringstream stream{text};
@@ -164,9 +152,6 @@ std::expected<jobs::Schedule, ParseError> parse_cron_schedule(const std::string&
     }};
 }
 
-// Parses a fixed width "YYYY-MM-DD HH:MM" string into a time point, using
-// the system's local time zone. Checks the fields itself, since std::mktime
-// would silently turn something like month 13 into a different date.
 std::expected<jobs::TimePoint, ParseError> parse_once_datetime(const std::string& text, std::size_t line) {
     if (text.size() != 16 || text[4] != '-' || text[7] != '-' || text[10] != ' ' || text[13] != ':') {
         return std::unexpected(ParseError{"'" + text + "' doesn't look like 'YYYY-MM-DD HH:MM'", line});
@@ -190,19 +175,8 @@ std::expected<jobs::TimePoint, ParseError> parse_once_datetime(const std::string
         return std::unexpected(ParseError{"'" + text + "' is not a valid date and time", line});
     }
 
-    std::tm tm{};
-    tm.tm_year = *year - 1900;
-    tm.tm_mon = *month - 1;
-    tm.tm_mday = *day;
-    tm.tm_hour = *hour;
-    tm.tm_min = *minute;
-    tm.tm_isdst = -1;  // let the C library figure out daylight saving
-
-    const std::time_t as_time_t = std::mktime(&tm);
-    if (as_time_t == -1) {
-        return std::unexpected(ParseError{"'" + text + "' is not a valid date and time", line});
-    }
-    return std::chrono::system_clock::from_time_t(as_time_t);
+    return jobs::to_time_point(std::chrono::local_days{date} + std::chrono::hours{*hour} +
+                               std::chrono::minutes{*minute});
 }
 
 // Splits a run command's text on whitespace into a command and its
@@ -223,32 +197,22 @@ std::expected<jobs::Action, ParseError> parse_run_action(const std::string& text
     return jobs::Action{std::move(action)};
 }
 
-// The kinds of tokens the lexer can produce.
 enum class TokenType { Identifier, String, LBrace, RBrace, Colon, EndOfFile };
 
-// One lexical token: what kind it is, its text, and the line it came from,
-// so a parse error can point back at the right spot in the file.
 struct Token {
     TokenType type;
     std::string text;
     std::size_t line;
 };
 
-// True for a character allowed to start a bare identifier like job, cron,
-// or run.
 bool is_identifier_start(char c) {
     return std::isalpha(static_cast<unsigned char>(c)) || c == '_';
 }
 
-// True for a character allowed anywhere else in an identifier, letters,
-// digits, underscore, or hyphen, so names like open-url work too.
 bool is_identifier_char(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
 }
 
-// Turns raw jobs.ctv text into a flat token stream. Understands bare
-// identifiers (job, schedule, cron, open-url, ...), double quoted string
-// literals, braces, colons, and '#' line comments.
 class Lexer {
 public:
     explicit Lexer(std::string_view source) : source_(source) {}
@@ -287,11 +251,8 @@ public:
     }
 
 private:
-    // The character the cursor is currently on.
     char peek() const { return source_[pos_]; }
-    // True once the cursor has consumed the whole source.
     bool at_end() const { return pos_ >= source_.size(); }
-    // Moves the cursor forward one character.
     void advance() { ++pos_; }
 
     void skip_whitespace_and_comments() {
@@ -344,8 +305,6 @@ private:
     std::size_t line_ = 1;
 };
 
-// Recursive descent parser over the token stream produced by Lexer,
-// building the list of Job values the grammar describes.
 class Parser {
 public:
     explicit Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)) {}
@@ -361,7 +320,6 @@ public:
     }
 
 private:
-    // Parses one "job "name" { schedule: ... action: ... }" block.
     std::expected<jobs::Job, ParseError> parse_job() {
         if (auto kw = expect_identifier("job"); !kw) return std::unexpected(kw.error());
 
@@ -420,8 +378,6 @@ private:
         return jobs::Job{.name = name_token->text, .schedule = std::move(*schedule), .action = std::move(*action)};
     }
 
-    // Parses the value after "schedule:", either "cron "<expr>"" or
-    // "once "<datetime>"".
     std::expected<jobs::Schedule, ParseError> parse_schedule_value() {
         const Token kind = current();
         if (kind.type != TokenType::Identifier) {
@@ -447,8 +403,6 @@ private:
             ParseError{"unknown schedule kind '" + kind.text + "', expected 'cron' or 'once'", kind.line});
     }
 
-    // Parses the value after "action:", one of "run "<command>"",
-    // "open-url "<url>"", or "notify "<message>"".
     std::expected<jobs::Action, ParseError> parse_action_value() {
         const Token kind = current();
         if (kind.type != TokenType::Identifier) {
@@ -478,17 +432,13 @@ private:
             "unknown action kind '" + kind.text + "', expected 'run', 'open-url', or 'notify'", kind.line});
     }
 
-    // The token the cursor is currently on.
     const Token& current() const { return tokens_[pos_]; }
-    // True if the current token is of the given type.
     bool check(TokenType type) const { return current().type == type; }
     // Moves the cursor forward one token, staying put once we hit EndOfFile.
     void advance() {
         if (pos_ + 1 < tokens_.size()) ++pos_;
     }
 
-    // Consumes the current token if it's the given type, otherwise fails
-    // with an error naming what was expected.
     std::expected<Token, ParseError> expect(TokenType type, std::string_view what) {
         if (!check(type)) {
             return std::unexpected(ParseError{"expected " + std::string(what), current().line});
@@ -498,8 +448,6 @@ private:
         return token;
     }
 
-    // Consumes the current token if it's an identifier with exactly this
-    // text, otherwise fails with an error naming what was expected.
     std::expected<Token, ParseError> expect_identifier(std::string_view value) {
         if (current().type != TokenType::Identifier || current().text != value) {
             return std::unexpected(ParseError{"expected '" + std::string(value) + "'", current().line});
