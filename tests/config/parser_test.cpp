@@ -208,3 +208,33 @@ TEST_CASE("reports a couldn't-open error for a missing file", "[config]") {
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().line == 0);
 }
+
+TEST_CASE("rejects a once datetime that isn't on the calendar or clock", "[config]") {
+    for (const std::string text : {"2026-13-01 09:00", "2026-02-30 09:00", "2026-00-10 09:00",
+                                   "2026-08-28 24:00", "2026-08-28 09:60", "2026-08-28 -1:00"}) {
+        CAPTURE(text);
+        const auto result =
+            parse("job \"bad\" {\n schedule: once \"" + text + "\"\n action: notify \"x\"\n}");
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().line == 2);
+    }
+    CHECK(parse(R"(job "leap" { schedule: once "2028-02-29 23:59" action: notify "x" })").has_value());
+}
+
+TEST_CASE("a step after a single value runs to the end of the field", "[config]") {
+    const auto result = parse(R"(job "a" { schedule: cron "5/15 * * * *" action: notify "x" })");
+    REQUIRE(result.has_value());
+
+    const auto* schedule = std::get_if<jobs::CronSchedule>(&result->front().schedule);
+    REQUIRE(schedule != nullptr);
+    CHECK(schedule->minutes == jobs::CronField{std::set{5, 20, 35, 50}});
+}
+
+TEST_CASE("a step larger than the field selects only the first value", "[config]") {
+    const auto result = parse(R"(job "a" { schedule: cron "0 0 */2147483647 * *" action: notify "x" })");
+    REQUIRE(result.has_value());
+
+    const auto* schedule = std::get_if<jobs::CronSchedule>(&result->front().schedule);
+    REQUIRE(schedule != nullptr);
+    CHECK(schedule->days_of_month == jobs::CronField{std::set{1}});
+}

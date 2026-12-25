@@ -66,6 +66,11 @@ job "reminder" {
 }
 ```
 
+All times are in the system's local time zone. A cron time skipped by a
+daylight saving change fires late by the size of the jump, and a repeated
+time fires only the first time around. When both day of month and day of
+week are set, a job runs on days that match either one, like standard cron.
+
 For v1 the file is read at startup and on an explicit reload, there's no
 file watching yet. That might come later once the core scheduler is solid.
 

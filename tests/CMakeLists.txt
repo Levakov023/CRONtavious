@@ -10,4 +10,6 @@ target_link_libraries(crontavious_tests PRIVATE
 )
 
 include(Catch)
-catch_discover_tests(crontavious_tests)
+# A fixed time zone with daylight saving, so those tests mean the same thing on
+# every machine.
+catch_discover_tests(crontavious_tests PROPERTIES ENVIRONMENT "TZ=EST5EDT")
