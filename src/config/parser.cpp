@@ -179,25 +179,7 @@ std::expected<jobs::TimePoint, ParseError> parse_once_datetime(const std::string
                                std::chrono::minutes{*minute});
 }
 
-// Splits a run command's text on whitespace into a command and its
-// arguments. Doesn't understand quoting, an argument containing a space
-// can't be expressed yet, a known limitation for v1.
-std::expected<jobs::Action, ParseError> parse_run_action(const std::string& text, std::size_t line) {
-    std::istringstream stream{text};
-    std::string command;
-    if (!(stream >> command)) {
-        return std::unexpected(ParseError{"'run' action needs a non-empty command", line});
-    }
-
-    jobs::RunCommandAction action{.command = command};
-    std::string arg;
-    while (stream >> arg) {
-        action.args.push_back(arg);
-    }
-    return jobs::Action{std::move(action)};
-}
-
-enum class TokenType { Identifier, String, LBrace, RBrace, Colon, EndOfFile };
+enum class TokenType { Identifier, String, LBrace, RBrace, LBracket, RBracket, Colon, Comma, EndOfFile };
 
 struct Token {
     TokenType type;
@@ -233,8 +215,17 @@ public:
             } else if (c == '}') {
                 tokens.push_back({TokenType::RBrace, "}", line_});
                 advance();
+            } else if (c == '[') {
+                tokens.push_back({TokenType::LBracket, "[", line_});
+                advance();
+            } else if (c == ']') {
+                tokens.push_back({TokenType::RBracket, "]", line_});
+                advance();
             } else if (c == ':') {
                 tokens.push_back({TokenType::Colon, ":", line_});
+                advance();
+            } else if (c == ',') {
+                tokens.push_back({TokenType::Comma, ",", line_});
                 advance();
             } else if (c == '"') {
                 auto string_token = read_string();
@@ -411,9 +402,7 @@ private:
 
         if (kind.text == "run") {
             advance();
-            auto text = expect(TokenType::String, "a command string");
-            if (!text) return std::unexpected(text.error());
-            return parse_run_action(text->text, text->line);
+            return parse_run_action();
         }
         if (kind.text == "open-url") {
             advance();
@@ -430,6 +419,31 @@ private:
 
         return std::unexpected(ParseError{
             "unknown action kind '" + kind.text + "', expected 'run', 'open-url', or 'notify'", kind.line});
+    }
+
+    std::expected<jobs::Action, ParseError> parse_run_action() {
+        if (auto bracket = expect(TokenType::LBracket, "'[' to start the command list"); !bracket) {
+            return std::unexpected(bracket.error());
+        }
+
+        auto command = expect(TokenType::String, "a command string");
+        if (!command) return std::unexpected(command.error());
+        if (command->text.empty()) {
+            return std::unexpected(ParseError{"'run' action needs a non-empty command", command->line});
+        }
+
+        std::vector<std::string> args;
+        while (check(TokenType::Comma)) {
+            advance();
+            auto arg = expect(TokenType::String, "an argument string");
+            if (!arg) return std::unexpected(arg.error());
+            args.push_back(std::move(arg->text));
+        }
+
+        if (auto bracket = expect(TokenType::RBracket, "',' or ']' in the command list"); !bracket) {
+            return std::unexpected(bracket.error());
+        }
+        return jobs::RunCommandAction{.command = std::move(command->text), .args = std::move(args)};
     }
 
     const Token& current() const { return tokens_[pos_]; }

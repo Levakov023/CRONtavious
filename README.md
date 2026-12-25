@@ -16,7 +16,7 @@ job "standup" {
 
 job "backup" {
   schedule: once "2026-08-28 22:00"
-  action: run "C:\Tools\backup.exe --full"
+  action: run ["C:\Program Files\Backup\backup.exe", "--full"]
 }
 
 job "stretch" {
@@ -24,6 +24,9 @@ job "stretch" {
   action: notify "Stand up and stretch"
 }
 ```
+
+`run` takes a list: the program, then its arguments. Backslashes need no
+escaping.
 
 Times are local. If daylight saving skips a time, the job runs late by the size
 of the jump. If a time repeats, it runs once.
