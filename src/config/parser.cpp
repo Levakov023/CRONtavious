@@ -1,5 +1,6 @@
 #include "crontavious/config/parser.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -45,12 +46,14 @@ std::expected<int, ParseError> parse_int(std::string_view text, std::size_t line
 }
 
 // Parses one comma separated piece of a cron field: a single value, a
-// range ("A-B"), or either of those with a step ("*/N", "A-B/N").
+// range ("A-B"), or a stepped range ("*/N", "A-B/N", or "A/N", which runs
+// from A to the end of the field).
 std::expected<std::vector<int>, ParseError> parse_cron_field_item(const std::string& item,
                                                                     int min_value, int max_value,
                                                                     std::size_t line) {
     std::string range_part = item;
     int step = 1;
+    bool has_step = false;
 
     if (const auto slash = item.find('/'); slash != std::string::npos) {
         range_part = item.substr(0, slash);
@@ -62,6 +65,7 @@ std::expected<std::vector<int>, ParseError> parse_cron_field_item(const std::str
             return std::unexpected(ParseError{"step in '" + item + "' must be positive", line});
         }
         step = *step_result;
+        has_step = true;
     }
 
     int range_start = min_value;
@@ -77,7 +81,8 @@ std::expected<std::vector<int>, ParseError> parse_cron_field_item(const std::str
         } else {
             auto value_result = parse_int(range_part, line);
             if (!value_result) return std::unexpected(value_result.error());
-            range_start = range_end = *value_result;
+            range_start = *value_result;
+            range_end = has_step ? max_value : range_start;
         }
     }
 
@@ -86,6 +91,10 @@ std::expected<std::vector<int>, ParseError> parse_cron_field_item(const std::str
                                                std::to_string(min_value) + " and " + std::to_string(max_value),
                                            line});
     }
+
+    // A step past the end of the range selects only the first value, capping
+    // it keeps a huge step from overflowing.
+    step = std::min(step, range_end - range_start + 1);
 
     std::vector<int> values;
     for (int v = range_start; v <= range_end; v += step) {
@@ -156,9 +165,8 @@ std::expected<jobs::Schedule, ParseError> parse_cron_schedule(const std::string&
 }
 
 // Parses a fixed width "YYYY-MM-DD HH:MM" string into a time point, using
-// the system's local time zone. Relies on std::mktime, which means an out
-// of range field like month 13 gets normalized rather than rejected, a
-// known looseness we're accepting for v1.
+// the system's local time zone. Checks the fields itself, since std::mktime
+// would silently turn something like month 13 into a different date.
 std::expected<jobs::TimePoint, ParseError> parse_once_datetime(const std::string& text, std::size_t line) {
     if (text.size() != 16 || text[4] != '-' || text[7] != '-' || text[10] != ' ' || text[13] != ':') {
         return std::unexpected(ParseError{"'" + text + "' doesn't look like 'YYYY-MM-DD HH:MM'", line});
@@ -172,6 +180,14 @@ std::expected<jobs::TimePoint, ParseError> parse_once_datetime(const std::string
     auto minute = parse_int(view.substr(14, 2), line);
     if (!year || !month || !day || !hour || !minute) {
         return std::unexpected(ParseError{"'" + text + "' doesn't look like 'YYYY-MM-DD HH:MM'", line});
+    }
+
+    const std::chrono::year_month_day date{std::chrono::year{*year},
+                                           std::chrono::month(static_cast<unsigned>(*month)),
+                                           std::chrono::day(static_cast<unsigned>(*day))};
+    if (*year < 0 || *month < 1 || *day < 1 || !date.ok() || *hour < 0 || *hour > 23 || *minute < 0 ||
+        *minute > 59) {
+        return std::unexpected(ParseError{"'" + text + "' is not a valid date and time", line});
     }
 
     std::tm tm{};

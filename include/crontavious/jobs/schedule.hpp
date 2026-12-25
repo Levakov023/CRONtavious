@@ -19,7 +19,9 @@ using CronField = std::optional<std::set<int>>;
 
 // A recurring schedule, the five standard cron fields: minute, hour,
 // day of month, month, and day of week. Weekday numbering follows
-// std::chrono::weekday, Sunday is 0.
+// std::chrono::weekday, Sunday is 0. Fields are matched against the system's
+// local time. If days_of_month and days_of_week are both set, a date only has
+// to match one of them.
 struct CronSchedule {
     CronField minutes;
     CronField hours;
@@ -28,9 +30,11 @@ struct CronSchedule {
     CronField days_of_week;
 
     // Finds the next point in time strictly after `after` that matches this
-    // schedule. Returns nullopt if nothing matches within a four year
+    // schedule. Returns nullopt if nothing matches within a nine year
     // lookahead, which in practice means the fields describe a date that
-    // can never occur, like day 31 of February.
+    // can never occur, like day 31 of February. A time skipped by a daylight
+    // saving change fires late by the size of the jump, and a repeated time
+    // fires only the first time around.
     [[nodiscard]] std::optional<TimePoint> next_after(TimePoint after) const;
 };
 
