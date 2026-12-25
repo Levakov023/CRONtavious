@@ -9,7 +9,7 @@ TEST_CASE("parses a job with a cron schedule and a run action", "[config]") {
     constexpr std::string_view source = R"(
         job "nightly-backup" {
           schedule: cron "0 22 * * *"
-          action: run "/usr/local/bin/backup.sh --full"
+          action: run ["/usr/local/bin/backup.sh", "--full"]
         }
     )";
 
@@ -97,7 +97,7 @@ TEST_CASE("parses every job in a file with several of them", "[config]") {
 
         job "b" {
           schedule: once "2026-08-28 22:00"
-          action: run "/usr/local/bin/backup.sh"
+          action: run ["/usr/local/bin/backup.sh"]
         }
 
         job "c" {
@@ -196,7 +196,7 @@ TEST_CASE("rejects a run action with an empty command", "[config]") {
     constexpr std::string_view source = R"(
         job "bad" {
           schedule: cron "0 9 * * *"
-          action: run ""
+          action: run [""]
         }
     )";
 
@@ -237,4 +237,29 @@ TEST_CASE("a step larger than the field selects only the first value", "[config]
     const auto* schedule = std::get_if<jobs::CronSchedule>(&result->front().schedule);
     REQUIRE(schedule != nullptr);
     CHECK(schedule->days_of_month == jobs::CronField{std::set{1}});
+}
+
+TEST_CASE("run keeps spaces and backslashes inside each argument", "[config]") {
+    const auto result = parse(R"(
+        job "backup" {
+          schedule: cron "0 22 * * *"
+          action: run ["C:\Program Files\Backup\backup.exe", "--output", "D:\My Backups\", ""]
+        }
+    )");
+    REQUIRE(result.has_value());
+
+    const auto* action = std::get_if<jobs::RunCommandAction>(&result->front().action);
+    REQUIRE(action != nullptr);
+    CHECK(action->command == R"(C:\Program Files\Backup\backup.exe)");
+    CHECK(action->args == std::vector<std::string>{"--output", R"(D:\My Backups\)", ""});
+}
+
+TEST_CASE("rejects a malformed run list", "[config]") {
+    for (const std::string list : {R"("app.exe")", R"([])", R"(["app.exe",])", R"(["app.exe" "--full"])",
+                                   R"(["app.exe")", R"([app.exe])"}) {
+        CAPTURE(list);
+        const auto result =
+            parse("job \"bad\" {\n schedule: cron \"0 9 * * *\"\n action: run " + list + "\n}");
+        CHECK_FALSE(result.has_value());
+    }
 }
