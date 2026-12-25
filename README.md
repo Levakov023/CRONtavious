@@ -14,7 +14,8 @@ point.
 ## Status
 
 Early. `jobs` and `config` work and are tested, `platform`, `scheduler`, and
-`cli` are still a plan. It can't run a job yet.
+`cli` are still a plan. It can't run a job yet. See [ROADMAP.md](ROADMAP.md) for
+what's next.
 
 ## How it's organized
 
